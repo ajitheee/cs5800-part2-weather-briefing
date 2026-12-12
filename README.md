@@ -112,6 +112,12 @@ The first implementation exposed the briefing workflow through REST and required
 - **3:00–6:30** Follow one request through `BriefingHttp`, `BriefingService`, the RabbitMQ jobs queue, `WorkerMain`, the Open-Meteo adapter, the results queue, and the status GET. Use the sequence diagram and pattern table to explain why the API and worker run separately.
 - **6:30–8:30** Show the Gradle report and run `scripts/smoke.ps1` against the running system. Show the load and outage results and explain the distinct messages for a failed weather provider and an unavailable broker.
 
-## AI-assisted instructions
+## Development process and AI assistance
 
-Start a separate Part 2 project unrelated to campus booking. Use independent REST API and worker processes, a RabbitMQ job and result exchange, and one public weather data source. Verify the REST contract and worker logic with reproducible local fixtures. Keep broker-backed verification distinct from fixture tests.
+I directed the features and reviewed the browser demos. I asked to replace coordinate entry with place-name search and to make the results useful for planning by showing the local day's high, low, and rain forecast. AI helped implement the REST API, RabbitMQ worker, browser interface, tests, and documentation, and helped run the local integration and outage checks.
+
+Examples of my development requests, paraphrased:
+
+- Get RabbitMQ running and test the weather briefing from the browser through the full distributed flow.
+- Submit simultaneous requests and check what the site displays when RabbitMQ or the weather provider is unavailable.
+- Let people search by place name and show whether rain is forecast, alongside today's lowest and highest temperatures.
