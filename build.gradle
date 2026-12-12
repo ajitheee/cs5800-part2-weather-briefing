@@ -1,0 +1,18 @@
+plugins { id 'java' }
+repositories { mavenCentral() }
+dependencies {
+    implementation 'com.google.code.gson:gson:2.11.0'
+    implementation 'com.rabbitmq:amqp-client:5.26.0'
+    runtimeOnly 'org.slf4j:slf4j-simple:2.0.17'
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.10.2'
+}
+tasks.withType(JavaCompile).configureEach { options.release = 21 }
+test { useJUnitPlatform() }
+['Api', 'Worker'].each { role ->
+    tasks.register("run${role}", JavaExec) {
+        group = 'application'
+        classpath = sourceSets.main.runtimeClasspath
+        mainClass = "edu.cpp.weather.${role}Main"
+    }
+}

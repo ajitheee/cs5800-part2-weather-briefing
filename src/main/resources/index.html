@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Weather Briefing</title>
+<style>
+:root{color-scheme:light;font-family:"Segoe UI",sans-serif;background:#eaf0f6;color:#132840}
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0}
+header{background:#122b48;color:#fff;padding:2.6rem max(4%,calc((100% - 1060px)/2));border-bottom:5px solid #ffc87b}
+h1,h2,p{margin:0}h1{font-size:clamp(2.4rem,7vw,4.15rem);line-height:1;letter-spacing:-.055em}
+header p{margin-top:.85rem;color:#d4e4f7;line-height:1.5}
+main{max-width:1060px;width:92%;margin:2rem auto;display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr);gap:1rem;align-items:start}
+section{background:white;padding:clamp(1rem,3vw,1.8rem);border:1px solid #ccd9e5;border-radius:1rem}
+h2{font-size:1.35rem;margin-bottom:1rem}.coords,.metrics{display:grid;gap:.75rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr))}
+form,label{display:grid;gap:.55rem}form{gap:1rem}label{font-weight:650;color:#233c55}
+input,select,button{font:inherit;min-width:0}input,select{width:100%;border:1px solid #9bb0c5;border-radius:.5rem;padding:.65rem;color:inherit;background:white}
+button{border:0;border-radius:.5rem;padding:.75rem;background:#173f68;color:white;font-weight:650;cursor:pointer}button:disabled{opacity:.6;cursor:wait}
+:focus-visible{outline:3px solid #a05913;outline-offset:2px}
+#status{color:#3d546a;line-height:1.45;min-height:1.5em}#status[data-error=true]{color:#a02b23}
+.metrics{margin:1rem 0}.metrics div{padding:.85rem;background:#edf3fa;border-radius:.55rem}
+#place-search{margin-bottom:1rem}#place-status{font-size:.9rem;color:#3d546a}#place-status:empty{display:none}
+.search-controls{display:grid;gap:.55rem;grid-template-columns:minmax(0,1fr) auto}
+dt{font-size:.9rem;color:#3d546a}dd{font-weight:700;font-size:1.15rem;margin:.25rem 0 0}
+#advice{padding:.85rem;border-left:4px solid #da8d2c;background:#fff5e6;line-height:1.45}
+small{display:block;margin-top:.85rem;color:#3d546a;line-height:1.4}a{color:#174c84}
+@media(max-width:710px){main{grid-template-columns:1fr;margin:1rem auto}header{padding-top:2rem;padding-bottom:2rem}}
+</style>
+</head>
+<body>
+<header><h1>Weather Briefing</h1><p>Check current conditions before heading out for a walk or bike ride.</p></header>
+<main>
+<section aria-labelledby="request-title">
+<h2 id="request-title">Request a briefing</h2>
+<form id="place-search">
+<label for="place-query">City, town, or postal code</label>
+<div class="search-controls">
+<input id="place-query" type="search" placeholder="e.g. Los Angeles" maxlength="100" minlength="2" required>
+<button type="submit">Find places</button>
+</div>
+<p id="place-status" role="status"></p>
+</form>
+<form id="briefing">
+<label id="matches" hidden>Matching places<select id="place-choice" required></select></label>
+<label>Activity<select name="activity"><option value="WALKING">Walking</option><option value="CYCLING">Cycling</option></select></label>
+<button type="submit" disabled>Get weather briefing</button>
+</form>
+</section>
+<section aria-labelledby="result-title">
+<h2 id="result-title">Your briefing</h2>
+<p id="status" role="status" aria-live="polite">Find a place and choose an activity to get current conditions.</p>
+<div id="result" hidden>
+<dl class="metrics">
+<div><dt>Current temperature</dt><dd id="temperature"></dd></div>
+<div><dt>Current wind speed</dt><dd id="wind"></dd></div>
+<div><dt>Recent precipitation</dt><dd id="precipitation"></dd></div>
+</dl>
+<h3>Today's forecast <small id="forecast-date"></small></h3>
+<dl class="metrics">
+<div><dt>Today's low</dt><dd id="forecast-low"></dd></div>
+<div><dt>Today's high</dt><dd id="forecast-high"></dd></div>
+<div><dt>Rain forecast</dt><dd id="forecast-rain"></dd></div>
+</dl>
+<p id="advice"></p>
+<small>Model time <span id="time"></span> UTC · <a href="https://open-meteo.com/">Weather data by Open-Meteo</a></small>
+</div>
+</section>
+</main>
+<script>
+const form = document.querySelector('#briefing');
+const button = form.querySelector('button');
+const status = document.querySelector('#status');
+const result = document.querySelector('#result');
+const searchForm = document.querySelector('#place-search');
+const query = document.querySelector('#place-query');
+const matches = document.querySelector('#matches');
+const choice = document.querySelector('#place-choice');
+const placeStatus = document.querySelector('#place-status');
+const searchButton = searchForm.querySelector('button');
+let places = [];
+let submitting = false;
+const delay = () => new Promise(resolve => setTimeout(resolve, 500));
+
+function placeLabel(place) {
+  return [...new Set([place.name, place.region, place.country].filter(Boolean))].join(', ');
+}
+
+function updateBriefingButton() {
+  button.disabled = submitting || choice.value === '';
+}
+
+function clearPlaces() {
+  places = [];
+  choice.replaceChildren();
+  matches.hidden = true;
+  updateBriefingButton();
+}
+
+query.addEventListener('input', () => {
+  clearPlaces();
+  placeStatus.textContent = '';
+});
+choice.addEventListener('change', updateBriefingButton);
+
+searchForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (searchButton.disabled) return;
+  const name = query.value.trim();
+  clearPlaces();
+  if (name.length < 2) {
+    placeStatus.textContent = 'Enter at least two characters.';
+    return;
+  }
+  searchButton.disabled = true;
+  placeStatus.textContent = 'Finding places…';
+  try {
+    const {body} = await readResponse('/api/places?q=' + encodeURIComponent(name));
+    if (query.value.trim() !== name) return;
+    places = body;
+    if (!places.length) {
+      placeStatus.textContent = 'No matching places. Check the spelling or try a nearby city.';
+      return;
+    }
+    choice.replaceChildren(new Option('Choose a place', ''),
+      ...places.map((place, index) => new Option(placeLabel(place), String(index))));
+    matches.hidden = false;
+    if (places.length === 1) choice.value = '0';
+    placeStatus.textContent = places.length === 1 ? 'One match found.' : 'Choose your place from the results.';
+    updateBriefingButton();
+  } catch (error) {
+    if (query.value.trim() === name) placeStatus.textContent = error.message;
+  } finally {
+    searchButton.disabled = false;
+  }
+});
+
+function showStatus(text, error = false) {
+  status.textContent = text;
+  status.dataset.error = String(error);
+}
+
+async function readResponse(url, options) {
+  const response = await fetch(url, { ...options, signal: AbortSignal.timeout(6000) });
+  const body = await response.json();
+  if (!response.ok) throw new Error(body.error || 'Request failed.');
+  return { response, body };
+}
+
+function render(briefing, request, place) {
+  const weather = briefing.weather;
+  document.querySelector('#temperature').textContent = weather.temperatureC + ' °C';
+  document.querySelector('#wind').textContent = weather.windKmh + ' km/h';
+  const minutes = weather.precipitationIntervalSeconds / 60;
+  document.querySelector('#precipitation').textContent =
+    weather.precipitationMm + ' mm in the last ' + minutes + ' min';
+  const today = weather.today;
+  document.querySelector('#forecast-date').textContent = today.date + ' · ' + today.timezone;
+  document.querySelector('#forecast-low').textContent = today.lowC + ' °C';
+  document.querySelector('#forecast-high').textContent = today.highC + ' °C';
+  document.querySelector('#forecast-rain').textContent = today.rainMm > 0
+    ? 'Rain or showers expected · ' + new Intl.NumberFormat(undefined, {maximumFractionDigits: 2}).format(today.rainMm) + ' mm total'
+    : 'No rain or showers forecast';
+  document.querySelector('#time').textContent = weather.modelTimeUtc.replace('T', ' ');
+  document.querySelector('#advice').textContent = briefing.advice;
+  const activity = request.activity === 'WALKING' ? 'Walking' : 'Cycling';
+  showStatus(activity + ' briefing ready for ' + placeLabel(place) + '.');
+  result.hidden = false;
+}
+
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (submitting || choice.value === '') return;
+  const place = places[Number(choice.value)];
+  if (!place) return;
+  submitting = true;
+  updateBriefingButton();
+  result.hidden = true;
+  showStatus('Submitting your request…');
+  const input = new FormData(form);
+  const request = {
+    latitude: place.latitude,
+    longitude: place.longitude,
+    activity: input.get('activity')
+  };
+  try {
+    const {response} = await readResponse('/api/briefings', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(request)
+    });
+    const location = response.headers.get('Location');
+    if (!location) throw new Error('The server did not return a briefing link.');
+    showStatus('Request queued. Waiting for current conditions…');
+    const deadline = Date.now() + 35000;
+    while (Date.now() < deadline) {
+      const {body} = await readResponse(location);
+      if (body.status === 'READY') {
+        render(body, request, place);
+        return;
+      }
+      if (body.status === 'FAILED') throw new Error(body.error || 'Weather data is unavailable.');
+      await delay();
+    }
+    throw new Error('The briefing is taking longer than expected. Try again shortly.');
+  } catch (error) {
+    showStatus(error.message, true);
+  } finally {
+    submitting = false;
+    updateBriefingButton();
+  }
+});
+</script>
+</body>
+</html>
